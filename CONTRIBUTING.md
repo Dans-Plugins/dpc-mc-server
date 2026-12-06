@@ -80,9 +80,10 @@ Run the wiring tests, which check that:
 - every `plugins/<directory>/` that `resources/post-create.sh` edits is spelled exactly, case included, as a bundled JAR's `plugin.yml` `name:`;
 - the `SERVER_DIR`, `BUILD_DIR`, and `RESOURCES_DIR` paths in `resources/post-create.sh` match the `Dockerfile` `WORKDIR` and `COPY` lines and the `compose.yml` volume target;
 - the commands in `CONFIG.md` and `USER_GUIDE.md` that name paths inside the container use those directories, the `compose.yml` deposit-box mount, and the `compose.yml` service name;
-- every script under `tests/` is run by the `test` job of `.github/workflows/build.yml` and appears as a command in the Testing sections of `README.md` and this file.
+- every script under `tests/` is run by the `test` job of `.github/workflows/build.yml` and appears as a command in the Testing sections of `README.md` and this file;
+- every entrypoint log line that the documentation quotes, recognised by its `[POST-CREATE]` prefix, is one that `resources/post-create.sh` passes to its `log` helper.
 
-Run them after adding, renaming, or removing a plugin toggle or configuration variable, after changing a toggle's default, after replacing a JAR, after changing the Minecraft version, after changing a published port, the container name, or a path inside the container, after adding or removing a file the entrypoint rewrites, and after adding a test script:
+Run them after adding, renaming, or removing a plugin toggle or configuration variable, after changing a toggle's default, after replacing a JAR, after changing the Minecraft version, after changing a published port, the container name, or a path inside the container, after adding or removing a file the entrypoint rewrites, after rewording a message the entrypoint logs, and after adding a test script:
 
 ```
 ./tests/test-wiring.sh

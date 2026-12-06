@@ -22,8 +22,9 @@
 # are repeated in the documented commands. Nothing else checks that these agree,
 # and a disagreement either builds cleanly and then fails at startup or silently
 # starts the server without a plugin. Each script under tests/ must also be run
-# by the workflow's test job and documented, or nothing ever runs it. Nothing
-# here runs Docker.
+# by the workflow's test job and documented, or nothing ever runs it, and every
+# entrypoint log line the documentation quotes must be one post-create.sh
+# actually logs. Nothing here runs Docker.
 #
 # Usage: ./tests/test-wiring.sh
 
@@ -345,6 +346,41 @@ testing_section() {
         in_section && /^## / { exit }
         in_section { print }
     ' "$1"
+}
+
+# Function: Print the prefix that the post-create.sh log() helper puts before
+# every message, read from its 'echo "<prefix> $message"' line
+entrypoint_log_prefix() {
+    # The dollar sign is literal: the echo line is matched as written in the script
+    # shellcheck disable=SC2016
+    grep -E '^ +echo ".* [$]message"$' "$ENTRYPOINT" | head -n 1 | sed -E 's/^ +echo "//; s/ [$]message"$//'
+}
+
+# Function: Print the sorted messages that post-create.sh passes to log(), with
+# each variable expansion replaced by <VAR>
+entrypoint_log_messages() {
+    grep -oE '^ *log "[^"]*"' "$ENTRYPOINT" | sed -E 's/^ *log "//; s/"$//' \
+        | sed -E 's/[$][{][!A-Za-z0-9_]+[}]/<VAR>/g; s/[$][A-Za-z_][A-Za-z0-9_]*/<VAR>/g' | sort -u
+}
+
+# Function: Print the sorted log messages that the documentation quotes as
+# `<prefix> <message>`, without the prefix and with each <PLACEHOLDER>
+# replaced by <VAR>. CHANGELOG.md is left out: it records earlier wording.
+documented_log_messages() {
+    local prefix="$1"
+    local doc
+    for doc in README.md USER_GUIDE.md COMMANDS.md CONFIG.md CONTRIBUTING.md; do
+        awk -v start="\`$prefix " '{
+            line = $0
+            while ((i = index(line, start)) > 0) {
+                line = substr(line, i + length(start))
+                j = index(line, "`")
+                if (j == 0) break
+                print substr(line, 1, j - 1)
+                line = substr(line, j + 1)
+            }
+        }' "$REPO_ROOT/$doc"
+    done | sed -E 's/<[A-Za-z0-9_]+>/<VAR>/g' | sort -u
 }
 
 # Test: every variable compose.yml interpolates has a default in sample.env, so
@@ -852,6 +888,39 @@ test_every_test_script_is_run_and_documented() {
     fi
 }
 
+# Test: every entrypoint log line the documentation quotes is one that
+# post-create.sh actually logs. The documents tell users which line in
+# docker logs to look for, and a reworded log() message or a changed prefix
+# would otherwise leave them searching for a line that is never printed.
+test_documented_log_messages_match_entrypoint() {
+    local prefix
+    local logged
+    local documented
+    local message
+    local unknown=""
+    prefix="$(entrypoint_log_prefix)"
+    logged="$(entrypoint_log_messages)"
+    if [ -z "$prefix" ] || [ -z "$logged" ]; then
+        report_fail "no log() prefix ('$prefix') or no log messages found in post-create.sh"
+        return
+    fi
+    documented="$(documented_log_messages "$prefix")"
+    if [ -z "$documented" ]; then
+        report_fail "no log line quoted as \`$prefix ...\` in the documentation"
+        return
+    fi
+    while read -r message; do
+        if ! echo "$logged" | grep -qxF -- "$message"; then
+            unknown="$unknown [$prefix $message]"
+        fi
+    done <<< "$documented"
+    if [ -z "$unknown" ]; then
+        report_pass "every documented entrypoint log line is logged by post-create.sh ($(echo "$documented" | wc -l | tr -d ' ') quoted)"
+    else
+        report_fail "documented log lines that post-create.sh never logs:$unknown"
+    fi
+}
+
 # Main Process
 test_compose_variables_have_defaults
 test_sample_env_variables_reach_the_container
@@ -876,6 +945,7 @@ test_build_directory_is_the_buildtools_workdir
 test_resources_directory_matches_the_copy_destination
 test_documented_container_paths_match
 test_every_test_script_is_run_and_documented
+test_documented_log_messages_match_entrypoint
 
 if [ "$failures" -eq 0 ]; then
     echo "WIRING TESTS: PASS"
