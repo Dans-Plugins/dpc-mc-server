@@ -17,7 +17,9 @@
 # USER_GUIDE.md web map table repeats the map toggles' defaults and ports, and
 # the files the entrypoint rewrites on every start are listed in USER_GUIDE.md.
 # The plugin directories it edits must be spelled as the bundled plugins name
-# themselves in plugin.yml, since Spigot creates each data directory from that name. The directories the
+# themselves in plugin.yml, since Spigot creates each data directory from that name,
+# and each setting it rewrites with sed must appear in the default config file
+# the bundled JAR ships, since sed silently does nothing otherwise. The directories the
 # entrypoint works in are set by the Dockerfile and the compose.yml mounts, and
 # are repeated in the documented commands. Nothing else checks that these agree,
 # and a disagreement either builds cleanly and then fails at startup or silently
@@ -279,6 +281,27 @@ entrypoint_plugin_directories() {
     # The dollar sign is literal: the paths are matched as written in the script
     # shellcheck disable=SC2016
     grep -oE '"[$]SERVER_DIR"/plugins/[A-Za-z0-9_.-]+/' "$ENTRYPOINT" | cut -d '/' -f 3 | sort -u
+}
+
+# Function: Print "<directory> <file> <pattern>" for every sed substitution that
+# post-create.sh applies to a file under "$SERVER_DIR"/plugins/<directory>/, one
+# per line. The search pattern comes last because it may contain spaces.
+entrypoint_plugin_config_edits() {
+    # The dollar sign is literal: the paths are matched as written in the script
+    # shellcheck disable=SC2016
+    grep -E "^ *sed -i 's/[^/]+/[^/]*/g?' \"[$]SERVER_DIR\"/plugins/[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+$" "$ENTRYPOINT" \
+        | sed -E "s|^ *sed -i 's/([^/]+)/[^/]*/g?' \"[$]SERVER_DIR\"/plugins/([^/]+)/(.+)$|\2 \3 \1|"
+}
+
+# Function: Print the bundled JAR whose plugin.yml gives the plugin the name $1
+jar_for_plugin_name() {
+    local jar
+    for jar in "$JARS_DIR"/*.jar; do
+        if [ "$(plugin_name_and_requirements "$jar" | head -n 1)" = "$1" ]; then
+            echo "$jar"
+            return
+        fi
+    done
 }
 
 # Function: Print the "### Modifying Server Files" section of USER_GUIDE.md
@@ -773,6 +796,49 @@ test_plugin_directories_match_plugin_names() {
     fi
 }
 
+# Test: every sed substitution the entrypoint applies to a plugin's configuration
+# file matches text in the default copy of that file inside the bundled JAR,
+# which the plugin writes out on its first start. sed exits 0 when its pattern
+# matches nothing, so a replaced JAR that renames or rewords the setting would
+# otherwise leave the edit silently doing nothing on every start. The pattern is
+# compared as a fixed string.
+test_plugin_config_edits_match_bundled_defaults() {
+    local edits
+    local directory
+    local file
+    local pattern
+    local jar
+    local entry
+    local unmatched=""
+    if ! command -v unzip > /dev/null; then
+        report_fail "unzip is not installed, so the default configuration files in the bundled JARs cannot be read"
+        return
+    fi
+    edits="$(entrypoint_plugin_config_edits)"
+    if [ -z "$edits" ]; then
+        report_fail "no sed edits of plugin configuration files found in post-create.sh"
+        return
+    fi
+    while read -r directory file pattern; do
+        jar="$(jar_for_plugin_name "$directory")"
+        if [ -z "$jar" ]; then
+            unmatched="$unmatched [plugins/$directory/$file: no bundled plugin.yml names '$directory']"
+            continue
+        fi
+        entry="$(unzip -Z1 "$jar" | awk -v f="$file" '$0 == f || substr($0, length($0) - length(f)) == "/" f' | head -n 1)"
+        if [ -z "$entry" ]; then
+            unmatched="$unmatched [plugins/$directory/$file: $(basename "$jar") has no default $file]"
+        elif ! unzip -p "$jar" "$entry" | grep -qF -- "$pattern"; then
+            unmatched="$unmatched [plugins/$directory/$file: '$pattern' is not in $(basename "$jar"):$entry]"
+        fi
+    done <<< "$edits"
+    if [ -z "$unmatched" ]; then
+        report_pass "every sed edit post-create.sh makes to a plugin config matches the bundled default ($(echo "$edits" | awk '{print "plugins/" $1 "/" $2}' | paste -sd ' '))"
+    else
+        report_fail "sed edits in post-create.sh whose pattern the bundled default config does not contain:$unmatched"
+    fi
+}
+
 # Test: SERVER_DIR is both the path the named volume is mounted at and the
 # image's final WORKDIR. Outside the mount the world is written to the container
 # layer and lost when the container is recreated. Spigot reads eula.txt and
@@ -940,6 +1006,7 @@ test_web_map_table_matches_configuration
 test_documented_container_name_matches_compose
 test_rewritten_files_are_documented
 test_plugin_directories_match_plugin_names
+test_plugin_config_edits_match_bundled_defaults
 test_server_directory_is_mounted_and_is_the_workdir
 test_build_directory_is_the_buildtools_workdir
 test_resources_directory_matches_the_copy_destination

@@ -78,6 +78,7 @@ Run the wiring tests, which check that:
 - each row of the "Viewing the Web Maps" table in `USER_GUIDE.md` gives the toggle default that `sample.env` sets and a host port that `compose.yml` publishes;
 - every file `resources/post-create.sh` rewrites on each start is named in the "Modifying Server Files" section of `USER_GUIDE.md`;
 - every `plugins/<directory>/` that `resources/post-create.sh` edits is spelled exactly, case included, as a bundled JAR's `plugin.yml` `name:`;
+- every setting that `resources/post-create.sh` rewrites with `sed` in a plugin's configuration file appears in the default copy of that file inside the bundled JAR (read with `unzip`);
 - the `SERVER_DIR`, `BUILD_DIR`, and `RESOURCES_DIR` paths in `resources/post-create.sh` match the `Dockerfile` `WORKDIR` and `COPY` lines and the `compose.yml` volume target;
 - the commands in `CONFIG.md` and `USER_GUIDE.md` that name paths inside the container use those directories, the `compose.yml` deposit-box mount, and the `compose.yml` service name;
 - every script under `tests/` is run by the `test` job of `.github/workflows/build.yml` and appears as a command in the Testing sections of `README.md` and this file;
